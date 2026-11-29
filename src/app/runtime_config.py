@@ -9,12 +9,10 @@ from typing import Any, Dict
 
 import sys
 
-from dotenv import load_dotenv
-
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import config
 
-load_dotenv(config.PROJECT_ROOT / ".env", override=True)
+config.charger_environnement()
 
 RUNTIME_FILE = config.DB_DIR / "runtime_ia.json"
 

@@ -12,12 +12,104 @@ import os
 import ssl
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Mapping, Optional
 
 import yaml
 
 # --- Racine du projet ---------------------------------------------------------
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+# Priorité, de la plus forte à la plus faible :
+# 1. variables déjà présentes dans le processus (secrets Streamlit Cloud, ou export du shell) ;
+# 2. .streamlit/secrets.toml (secrets locaux, hors Git) pour les clés encore absentes ;
+# 3. .env pour les clés encore absentes.
+# Un fichier moins prioritaire ne remplace jamais une valeur déjà fixée.
+_ENVIRONNEMENT_CHARGE = False
+
+
+def _texte_environnement(valeur: Any) -> Optional[str]:
+    """Convertit une valeur TOML ou dotenv en texte d'environnement, ou None si elle est vide."""
+    if isinstance(valeur, bool):
+        return "true" if valeur else "false"
+    if isinstance(valeur, (int, float)):
+        return str(valeur)
+    if isinstance(valeur, str):
+        texte = valeur.strip()
+        return texte or None
+    return None
+
+
+def _normaliser_valeurs(mapping: Mapping[str, Any]) -> Dict[str, str]:
+    valeurs: Dict[str, str] = {}
+    for cle, brut in mapping.items():
+        if not isinstance(cle, str) or not cle.replace("_", "A").isalnum() or cle[:1].isdigit():
+            continue
+        texte = _texte_environnement(brut)
+        if texte is not None:
+            valeurs[cle] = texte
+    return valeurs
+
+
+def _occupee(deja: Mapping[str, str], cle: str) -> bool:
+    return bool(str(deja.get(cle, "")).strip())
+
+
+def resoudre_environnement(
+    deja: Mapping[str, str],
+    secrets: Mapping[str, Any],
+    dotenv: Mapping[str, Any],
+) -> Dict[str, str]:
+    """Clés à écrire : les secrets comblent les trous, le .env comble ce qui reste."""
+    secrets_norm = _normaliser_valeurs(secrets)
+    dotenv_norm = _normaliser_valeurs(dotenv)
+    a_ecrire: Dict[str, str] = {}
+    for cle, valeur in secrets_norm.items():
+        if not _occupee(deja, cle):
+            a_ecrire[cle] = valeur
+    for cle, valeur in dotenv_norm.items():
+        if cle in secrets_norm or cle in a_ecrire or _occupee(deja, cle):
+            continue
+        a_ecrire[cle] = valeur
+    return a_ecrire
+
+
+def _lire_secrets(chemin: Path) -> Dict[str, Any]:
+    if not chemin.is_file():
+        return {}
+    import tomllib
+
+    donnees = tomllib.loads(chemin.read_text(encoding="utf-8"))
+    if not isinstance(donnees, dict):
+        return {}
+    return {cle: valeur for cle, valeur in donnees.items() if isinstance(cle, str)}
+
+
+def _lire_dotenv(chemin: Path) -> Dict[str, Any]:
+    if not chemin.is_file():
+        return {}
+    from dotenv import dotenv_values
+
+    return {cle: valeur for cle, valeur in dotenv_values(chemin).items() if cle}
+
+
+def charger_environnement(
+    secrets_path: Optional[Path] = None,
+    env_path: Optional[Path] = None,
+    *,
+    forcer: bool = False,
+) -> None:
+    """Applique la priorité secrets Streamlit > secrets locaux > .env, une seule fois."""
+    global _ENVIRONNEMENT_CHARGE
+    if _ENVIRONNEMENT_CHARGE and not forcer:
+        return
+    secrets = _lire_secrets(secrets_path or (PROJECT_ROOT / ".streamlit" / "secrets.toml"))
+    dotenv = _lire_dotenv(env_path or (PROJECT_ROOT / ".env"))
+    for cle, valeur in resoudre_environnement(os.environ, secrets, dotenv).items():
+        os.environ[cle] = valeur
+    _ENVIRONNEMENT_CHARGE = True
+
+
+charger_environnement()
 
 # --- Dossiers de données ------------------------------------------------------
 DATA_DIR = PROJECT_ROOT / "data"
@@ -125,9 +217,10 @@ def charger_qdrant_config() -> Dict[str, Any]:
 
 def parametres_qdrant() -> Dict[str, Any]:
     """
-    QDRANT_URL (+ QDRANT_API_KEY) cible une instance distante (Qdrant Cloud) ;
-    sinon QDRANT_HOST / QDRANT_PORT (local ou service Docker).
+    QDRANT_URL (+ QDRANT_API_KEY) vient des secrets Streamlit, locaux ou Cloud.
+    QDRANT_HOST / QDRANT_PORT ne servent que si aucune URL n'a été fournie.
     """
+    charger_environnement()
     timeout = int(os.getenv("QDRANT_TIMEOUT", "30"))
     url = os.getenv("QDRANT_URL", "").strip()
     if url:
@@ -146,8 +239,19 @@ def creer_client_qdrant():
 
 
 def decrire_cible_qdrant() -> str:
+    """Cible lisible dans les journaux, sans identifiant de cluster ni clé."""
+    from urllib.parse import urlparse
+
     p = parametres_qdrant()
-    return p.get("url") or f"{p['host']}:{p['port']}"
+    url = p.get("url") or ""
+    if not url:
+        return f"{p['host']}:{p['port']}"
+    parsed = urlparse(url)
+    hote = parsed.hostname or ""
+    labels = [part for part in hote.split(".") if part]
+    suffixe = ".".join(labels[-3:]) if len(labels) >= 3 else hote
+    port = f":{parsed.port}" if parsed.port else ""
+    return f"{parsed.scheme}://{suffixe}{port}"
 
 
 CORPUS_MEMBRES = (

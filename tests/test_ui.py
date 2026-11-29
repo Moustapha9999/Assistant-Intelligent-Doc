@@ -84,8 +84,42 @@ def test_notifications_file_sans_doublon_puis_videe():
     )
     assert [m for m, _ in affichees] == ["succes", "erreur"]
     assert [v[0] for v in vus] == ["Conversation supprimée.", "Échec."]
-    assert vus[1][2] == "long", "une erreur doit rester lisible plus longtemps"
+    assert vus[0][2] == ui.DUREES_MS["succes"]
+    assert vus[1][2] == ui.DUREES_MS["erreur"]
+    assert vus[1][2] > vus[0][2]
     assert ui.afficher_notifications(etat=etat, toast=lambda *a, **k: None) == []
+
+
+def test_durees_notifications_par_niveau():
+    assert ui.DUREES_MS == {
+        "succes": 3000,
+        "info": 4000,
+        "avertissement": 5000,
+        "erreur": 6000,
+    }
+    for niveau, duree in ui.DUREES_MS.items():
+        assert ui.NIVEAUX[niveau][1] == duree
+
+
+def test_script_notification_survit_au_rerun_et_isole_la_fermeture():
+    """Le minuteur et le bouton X vivent dans la page parente, pas dans l'iframe."""
+    script = ui.script_notifications(
+        [("succes", "OK"), ("erreur", "Raté <script>")],
+        lot="lot-fixe",
+    )
+    assert "assist-notif-controller" in script
+    assert "Fermer la notification" in script
+    assert "stopImmediatePropagation" in script
+    assert "clearTimeout" in script
+    assert "pointer-events:none !important" in script
+    assert "lot-fixe" in script
+    assert '"duree": 3000' in script and '"duree": 6000' in script
+    assert "<script>" not in script.split("const data = ", 1)[1].split(";", 1)[0]
+    assert "\\u003c" in script
+
+    encore = ui.script_notifications([("info", "OK")], lot="lot-fixe")
+    assert '"duree": 4000' in encore
+    assert encore != script
 
 
 def test_niveau_inconnu_refuse():

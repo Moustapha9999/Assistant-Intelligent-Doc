@@ -8,12 +8,9 @@ import os
 import re
 import time
 from typing import List, Dict, Optional
-from dotenv import load_dotenv
 from web import WebSearcher
 from web.config import web_search_desactive, web_timeout
 from generation.llm_client import LLMClient, tronquer_messages
-
-load_dotenv()
 
 # Compat : flags lus dynamiquement (toggle UI peut les modifier via web.config / env)
 WEB_SEARCH_DESACTIVE = web_search_desactive()

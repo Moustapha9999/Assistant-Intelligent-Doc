@@ -1690,7 +1690,17 @@ components.html(
           #assist-toast {
             position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 2147483646;
             background: #3a2626; color: #f3d6d6; border: 1px solid rgba(220,90,90,0.4); border-radius: 10px;
-            padding: 10px 14px; font: 14px 'Inter', sans-serif; max-width: 90vw;
+            padding: 8px 8px 8px 14px; font: 14px 'Inter', sans-serif; max-width: 90vw;
+            display: flex; align-items: center; gap: 8px; pointer-events: auto;
+          }
+          #assist-toast .assist-toast-body { flex: 1 1 auto; }
+          #assist-toast .assist-toast-close {
+            border: none; background: transparent; color: #f3d6d6; cursor: pointer;
+            min-width: 36px; min-height: 36px; border-radius: 8px; font-size: 20px; line-height: 1;
+          }
+          #assist-toast .assist-toast-close:hover,
+          #assist-toast .assist-toast-close:focus-visible {
+            background: rgba(255,255,255,.08); outline: 2px solid #f3d6d6; outline-offset: 1px;
           }
         `;
         doc.head.appendChild(style);
@@ -1707,11 +1717,31 @@ components.html(
             t = doc.createElement('div');
             t.id = 'assist-toast';
             t.setAttribute('role', 'alert');
+            const corps = doc.createElement('span');
+            corps.className = 'assist-toast-body';
+            const fermer = doc.createElement('button');
+            fermer.type = 'button';
+            fermer.className = 'assist-toast-close';
+            fermer.setAttribute('aria-label', 'Fermer la notification');
+            fermer.textContent = '\u00d7';
+            fermer.addEventListener('pointerdown', function (ev) {
+              ev.preventDefault();
+              ev.stopPropagation();
+              if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+              clearTimeout(t._minuteur);
+              t.remove();
+            }, true);
+            fermer.addEventListener('click', function (ev) {
+              ev.preventDefault();
+              ev.stopPropagation();
+            }, true);
+            t.appendChild(corps);
+            t.appendChild(fermer);
             doc.body.appendChild(t);
           }
-          t.textContent = texte;
+          t.querySelector('.assist-toast-body').textContent = texte;
           clearTimeout(t._minuteur);
-          t._minuteur = setTimeout(function () { t.remove(); }, 6000);
+          t._minuteur = setTimeout(function () { if (t.isConnected) t.remove(); }, 6000);
         }
 
         function joindre(fichiers) {
@@ -2813,7 +2843,7 @@ def _toolbar_copie_html(safe, align, ico_copy, ico_ok, js_texte) -> None:
           }}
         </style>
         <div class="tb-{safe}">
-          <button class="tb-btn" id="cpy_{safe}" title="Copier" type="button">{ico_copy}</button>
+          <button class="tb-btn" id="cpy_{safe}" title="Copier" aria-label="Copier" type="button">{ico_copy}</button>
         </div>
         <script>
         (function() {{
@@ -3471,9 +3501,21 @@ with col:
 
                 # Métadonnées utiles uniquement (pas de tokens ni de mode modèle)
                 meta_parts = []
+                etat_corpus = msg.get("etat_corpus") or ""
+                incident_corpus = msg.get("incident_corpus") or ""
                 if not sans_sources:
-                    if nb_sources:
-                        meta_parts.append(f"corpus {nb_sources}")
+                    if etat_corpus == "indisponible":
+                        meta_parts.append("corpus non consulté")
+                    elif etat_corpus == "aucun_passage":
+                        libelle = "aucun passage du corpus"
+                        if incident_corpus:
+                            libelle += " · recherche vectorielle indisponible"
+                        meta_parts.append(libelle)
+                    elif nb_sources:
+                        libelle = f"corpus {nb_sources}"
+                        if incident_corpus:
+                            libelle += " · recherche vectorielle indisponible"
+                        meta_parts.append(libelle)
                     if nb_web:
                         meta_parts.append(f"web {nb_web}")
                     if conf_moy:
@@ -3873,6 +3915,8 @@ if st.session_state.en_cours and st.session_state.messages:
                 "mode": resultat.mode,
                 "score_rag": conf_rag,
                 "nb_sources_web": nb_web,
+                "etat_corpus": getattr(resultat.analyse, "etat_corpus", ""),
+                "incident_corpus": getattr(resultat.analyse, "incident_corpus", ""),
                 "question_origine": q,
                 "images": list(getattr(resultat, "images_generees", None) or []),
             })

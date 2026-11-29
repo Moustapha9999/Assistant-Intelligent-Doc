@@ -12,7 +12,6 @@ from pathlib import Path
 
 import numpy as np
 import yaml
-from dotenv import load_dotenv
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as qmodels
 from qdrant_client.models import Distance, PointStruct, VectorParams
@@ -21,7 +20,7 @@ from tqdm import tqdm
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import config
 
-load_dotenv()
+config.charger_environnement()
 
 
 class GestionnaireQdrant:
@@ -196,21 +195,12 @@ class GestionnaireQdrant:
         modele = SentenceTransformer(config.MODELE_EMBEDDINGS, cache_folder=cache_folder)
         query_vector = modele.encode(requete).tolist()
 
-        try:
-            resultats = self.client.search(
-                collection_name=self.collection_name,
-                query_vector=query_vector,
-                limit=top_k,
-                score_threshold=seuil,
-            )
-        except AttributeError:
-            response = self.client.query_points(
-                collection_name=self.collection_name,
-                query=query_vector,
-                limit=top_k,
-                score_threshold=seuil,
-            )
-            resultats = response.points
+        resultats = self.client.query_points(
+            collection_name=self.collection_name,
+            query=query_vector,
+            limit=top_k,
+            score_threshold=seuil,
+        ).points
 
         print(f"\n  Top {len(resultats)} résultats :")
         for i, hit in enumerate(resultats, 1):

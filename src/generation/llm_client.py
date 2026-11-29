@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import time
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
-from dotenv import load_dotenv
 from groq import Groq
 
-# Toujours relire le .env du projet (évite un vieux LLM_MODEL en mémoire / CWD)
-_ENV = Path(__file__).resolve().parents[2] / ".env"
-load_dotenv(_ENV, override=True)
+_SRC = Path(__file__).resolve().parents[1]
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+import config
+
+config.charger_environnement()
 
 
 def _attendre_rate_limit(message: str, tentative: int) -> float:

@@ -7,8 +7,8 @@ Comportements d'interface communs : notifications, erreurs, fenêtres de confirm
   le détail technique part dans le journal `assistdoc.ui`.
 - Une confirmation en attente est consommée une seule fois : un double clic ne peut pas
   exécuter deux fois une action destructive.
-- Les notifications UI sont injectées dans document.body du parent (viewport) pour un
-  centrage réel et une fermeture immédiate, hors des contextes transform de Streamlit.
+- Les notifications UI sont montées dans le document parent (viewport). Le minuteur et
+  le bouton de fermeture vivent dans cette page : un rerun Streamlit ne les annule pas.
 """
 
 from __future__ import annotations
@@ -16,19 +16,158 @@ from __future__ import annotations
 import html
 import json
 import logging
+import uuid
 from typing import Any, Callable, List, MutableMapping, Optional, Tuple
 
 journal = logging.getLogger("assistdoc.ui")
 
 CLE_NOTIFICATIONS = "_ui_notifications"
-NIVEAUX = {
-    # icône material, durée toast, accent carte, glyphe
-    "succes": (":material/check_circle:", "short", "#4fae7f", "✓"),
-    "info": (":material/info:", "short", "#5b9fd4", "ℹ"),
-    "avertissement": (":material/warning:", "long", "#d6a243", "!"),
-    "erreur": (":material/error:", "long", "#c94a4a", "✕"),
+# Durées ordinaires, centralisées. Aucune de ces notifications ne reste affichée.
+DUREES_MS = {
+    "succes": 3000,
+    "info": 4000,
+    "avertissement": 5000,
+    "erreur": 6000,
 }
-DUREES_MS = {"short": 3200, "long": 5200}
+NIVEAUX = {
+    # icône material, durée (ms), accent carte, glyphe
+    "succes": (":material/check_circle:", DUREES_MS["succes"], "#4fae7f", "✓"),
+    "info": (":material/info:", DUREES_MS["info"], "#5b9fd4", "ℹ"),
+    "avertissement": (":material/warning:", DUREES_MS["avertissement"], "#d6a243", "!"),
+    "erreur": (":material/error:", DUREES_MS["erreur"], "#c94a4a", "✕"),
+}
+# Contrôleur exécuté dans la page Streamlit (pas dans l'iframe components.html).
+# Les minuteurs et les clics survivent ainsi aux reruns qui détruisent l'iframe.
+_JS_CONTROLEUR = r"""
+(function () {
+  var VERSION = 4;
+  var SORTIE_MS = 160;
+  function echapper(s) {
+    return String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+  function assurer() {
+    var doc = document;
+    var styleId = "assist-notif-style-v4";
+    if (!doc.getElementById(styleId)) {
+      ["assist-notif-style", "assist-notif-style-v2", "assist-notif-style-v3"].forEach(function (id) {
+        var old = doc.getElementById(id);
+        if (old) old.remove();
+      });
+      var style = doc.createElement("style");
+      style.id = styleId;
+      style.textContent = ""
+        + "#assist-notif-host{position:fixed !important;inset:0 !important;width:100vw !important;height:100dvh !important;"
+        + "margin:0 !important;padding:12px !important;display:flex !important;align-items:center !important;"
+        + "justify-content:center !important;pointer-events:none !important;z-index:2147483646 !important;"
+        + "transform:none !important;box-sizing:border-box !important;}"
+        + "#assist-notif-host .assist-notif-stack{display:flex;flex-direction:column;gap:8px;max-width:min(380px,92vw);"
+        + "width:100%;pointer-events:none;margin:0 !important;}"
+        + "#assist-notif-host .assist-notif{pointer-events:auto;display:flex;align-items:flex-start;gap:10px;"
+        + "padding:11px 12px;border-radius:12px;background:#0d0d0d;border:1px solid rgba(255,255,255,.14);"
+        + "border-left:3px solid var(--assist-notif-accent,#5b9fd4);box-shadow:0 16px 40px rgba(0,0,0,.55);"
+        + "color:#f5f4ef;font-family:Inter,system-ui,sans-serif;font-size:14px;line-height:1.4;"
+        + "animation:assistNotifInV4 .16s ease-out;transition:opacity .16s ease;}"
+        + "#assist-notif-host .assist-notif.assist-notif-out{opacity:0 !important;animation:none !important;}"
+        + "#assist-notif-host .assist-notif-icon{flex:0 0 26px;width:26px;height:26px;border-radius:50%;"
+        + "display:flex;align-items:center;justify-content:center;"
+        + "background:color-mix(in srgb,var(--assist-notif-accent) 22%,transparent);"
+        + "color:var(--assist-notif-accent);font-weight:700;font-size:13px;}"
+        + "#assist-notif-host .assist-notif-body{flex:1 1 auto;padding-top:2px;}"
+        + "#assist-notif-host .assist-notif-close{border:none;background:transparent;color:#9a978c;cursor:pointer;"
+        + "font-size:22px;line-height:1;padding:0;min-width:36px;min-height:36px;display:inline-flex;"
+        + "align-items:center;justify-content:center;border-radius:8px;touch-action:manipulation;"
+        + "flex:0 0 36px;}"
+        + "#assist-notif-host .assist-notif-close:hover,"
+        + "#assist-notif-host .assist-notif-close:focus-visible{color:#f5f4ef;background:rgba(255,255,255,.08);"
+        + "outline:2px solid #5b9fd4;outline-offset:1px;}"
+        + "@keyframes assistNotifInV4{from{opacity:0}to{opacity:1}}"
+        + "@media (prefers-reduced-motion:reduce){#assist-notif-host .assist-notif{animation:none !important;transition:none !important;}}";
+      doc.head.appendChild(style);
+    }
+    var host = doc.getElementById("assist-notif-host");
+    if (!host) {
+      host = doc.createElement("div");
+      host.id = "assist-notif-host";
+      host.setAttribute("aria-live", "polite");
+      host.setAttribute("aria-relevant", "additions");
+      (doc.documentElement || doc.body).appendChild(host);
+    }
+    var stack = host.querySelector(".assist-notif-stack");
+    if (!stack) {
+      stack = doc.createElement("div");
+      stack.className = "assist-notif-stack";
+      host.appendChild(stack);
+    }
+    return stack;
+  }
+  function fermer(el) {
+    if (!el || el._assistClosed) return;
+    el._assistClosed = true;
+    if (el._assistTimer) {
+      clearTimeout(el._assistTimer);
+      el._assistTimer = null;
+    }
+    el.classList.add("assist-notif-out");
+    el.setAttribute("aria-hidden", "true");
+    setTimeout(function () {
+      el.style.pointerEvents = "none";
+      if (el.parentNode) el.parentNode.removeChild(el);
+    }, SORTIE_MS);
+  }
+  function bloquer(ev) {
+    if (!ev) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+  }
+  function ajouter(it) {
+    var stack = assurer();
+    var fp = (it.niveau || "") + "|" + (it.message || "");
+    var enfants = stack.children;
+    for (var i = 0; i < enfants.length; i++) {
+      if (enfants[i]._assistFp === fp && !enfants[i]._assistClosed) return;
+    }
+    var el = document.createElement("div");
+    el.className = "assist-notif";
+    el._assistFp = fp;
+    el._assistId = it.id || fp;
+    var critique = it.niveau === "erreur" || it.niveau === "avertissement";
+    el.setAttribute("role", critique ? "alert" : "status");
+    el.setAttribute("data-assist-id", el._assistId);
+    el.style.setProperty("--assist-notif-accent", it.accent || "#5b9fd4");
+    el.innerHTML = '<div class="assist-notif-icon" aria-hidden="true">' + echapper(it.glyphe || "i")
+      + '</div><div class="assist-notif-body">' + echapper(it.message || "")
+      + '</div><button type="button" class="assist-notif-close" aria-label="Fermer la notification" title="Fermer la notification">\u00d7</button>';
+    var btn = el.querySelector(".assist-notif-close");
+    btn.addEventListener("pointerdown", function (ev) { bloquer(ev); fermer(el); }, true);
+    btn.addEventListener("click", function (ev) { bloquer(ev); }, true);
+    btn.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter" || ev.key === " " || ev.key === "Escape") { bloquer(ev); fermer(el); }
+    });
+    el.addEventListener("pointerdown", function (ev) { ev.stopPropagation(); });
+    el.addEventListener("click", function (ev) { ev.stopPropagation(); });
+    stack.appendChild(el);
+    var duree = Number(it.duree);
+    if (!duree || duree < 0) duree = 3000;
+    el._assistTimer = setTimeout(function () { fermer(el); }, duree);
+  }
+  window.AssistNotif = {
+    version: VERSION,
+    lots: {},
+    pousser: function (lot, items) {
+      if (!lot || this.lots[lot]) return;
+      this.lots[lot] = 1;
+      var keys = Object.keys(this.lots);
+      if (keys.length > 50) delete this.lots[keys[0]];
+      (items || []).forEach(ajouter);
+    }
+  };
+})();
+"""
 
 
 def _etat(etat: Optional[MutableMapping]) -> MutableMapping:
@@ -51,202 +190,62 @@ def notifier(message: str, niveau: str = "succes", *, etat: Optional[MutableMapp
         file.append((niveau, message))
 
 
-def _injecter_notifications_viewport(file: List[Tuple[str, str]]) -> None:
-    """Cartes centrées dans le viewport du document parent + fermeture immédiate."""
-    import streamlit.components.v1 as components
+def _json_pour_script(data: Any) -> str:
+    """JSON sûr à insérer dans un <script> (pas de rupture par <, > ou &)."""
+    return (
+        json.dumps(data, ensure_ascii=False)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
 
+
+def script_notifications(file: List[Tuple[str, str]], lot: str) -> str:
+    """Bootstrap iframe : installe le contrôleur dans la page parente, une fois par lot."""
     items = []
-    for niveau, message in file:
-        _icone, duree_cle, accent, glyphe = NIVEAUX[niveau]
+    for index, (niveau, message) in enumerate(file):
+        _icone, duree, accent, glyphe = NIVEAUX[niveau]
         items.append(
             {
+                "id": f"{lot}-{index}",
+                "niveau": niveau,
                 "message": message,
                 "accent": accent,
                 "glyphe": glyphe,
-                "duree": DUREES_MS.get(duree_cle, 3200),
+                "duree": int(duree),
             }
         )
-    payload = json.dumps(items, ensure_ascii=False)
-    components.html(
-        f"""
+    data = _json_pour_script({"lot": lot, "items": items, "source": _JS_CONTROLEUR})
+    return f"""
 <script>
 (function () {{
   const win = window.parent;
   const doc = win.document;
-  const items = {payload};
-
-  // Style singleton (v3) : centrage viewport réel, indépendant sidebar/composer
-  const STYLE_ID = 'assist-notif-style-v3';
-  let style = doc.getElementById(STYLE_ID);
-  if (!style) {{
-    // Retirer les anciennes feuilles pour éviter les conflits de position
-    ['assist-notif-style-v2', 'assist-notif-style'].forEach(function (id) {{
-      const old = doc.getElementById(id);
-      if (old) old.remove();
-    }});
-    style = doc.createElement('style');
-    style.id = STYLE_ID;
-    style.textContent = `
-      #assist-notif-host {{
-        position: fixed !important;
-        inset: 0 !important;
-        top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important;
-        width: 100vw !important; height: 100dvh !important;
-        max-width: 100vw !important; max-height: 100dvh !important;
-        margin: 0 !important; padding: 12px !important;
-        display: flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        pointer-events: none !important;
-        z-index: 2147483646 !important;
-        transform: none !important;
-        filter: none !important;
-        perspective: none !important;
-        contain: none !important;
-        box-sizing: border-box !important;
-      }}
-      #assist-notif-host .assist-notif-stack {{
-        display: flex; flex-direction: column; gap: 8px;
-        max-width: min(380px, 92vw); width: 100%;
-        pointer-events: none;
-        transform: none !important;
-        margin: 0 !important;
-      }}
-      #assist-notif-host .assist-notif {{
-        pointer-events: auto;
-        display: flex; align-items: flex-start; gap: 10px;
-        padding: 11px 12px; border-radius: 12px; background: #0d0d0d;
-        border: 1px solid rgba(255,255,255,.14);
-        border-left: 3px solid var(--assist-notif-accent, #5b9fd4);
-        box-shadow: 0 16px 40px rgba(0,0,0,.55); color: #f5f4ef;
-        font-family: Inter, system-ui, sans-serif; font-size: 14px; line-height: 1.4;
-        animation: assistNotifInV3 .1s ease-out;
-        will-change: opacity;
-      }}
-      #assist-notif-host .assist-notif.assist-notif-out {{
-        opacity: 0 !important;
-        transition: opacity .06s linear !important;
-        animation: none !important;
-        pointer-events: none !important;
-      }}
-      #assist-notif-host .assist-notif-icon {{
-        flex: 0 0 26px; width: 26px; height: 26px; border-radius: 50%;
-        display: flex; align-items: center; justify-content: center;
-        background: color-mix(in srgb, var(--assist-notif-accent) 22%, transparent);
-        color: var(--assist-notif-accent); font-weight: 700; font-size: 13px;
-      }}
-      #assist-notif-host .assist-notif-body {{ flex: 1 1 auto; padding-top: 2px; }}
-      #assist-notif-host .assist-notif-close {{
-        border: none; background: transparent; color: #9a978c; cursor: pointer;
-        font-size: 22px; line-height: 1; padding: 0;
-        min-width: 36px; min-height: 36px;
-        display: inline-flex; align-items: center; justify-content: center;
-        border-radius: 8px; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
-        flex: 0 0 36px;
-      }}
-      #assist-notif-host .assist-notif-close:hover,
-      #assist-notif-host .assist-notif-close:focus-visible {{
-        color: #f5f4ef; background: rgba(255,255,255,.08); outline: none;
-      }}
-      @keyframes assistNotifInV3 {{
-        from {{ opacity: 0; }}
-        to {{ opacity: 1; }}
-      }}
-      div[data-testid="stToastContainer"],
-      [data-testid="stToastContainer"] {{
-        top: 50% !important; left: 50% !important; right: auto !important; bottom: auto !important;
-        transform: translate(-50%, -50%) !important; width: min(380px, 92vw) !important;
-      }}
-    `;
-    doc.head.appendChild(style);
+  const data = {data};
+  const VERSION = 4;
+  if (!win.AssistNotif || win.AssistNotif.version !== VERSION) {{
+    const prev = doc.getElementById('assist-notif-controller');
+    if (prev) prev.remove();
+    const stuck = doc.getElementById('assist-notif-host');
+    if (stuck) stuck.remove();
+    const s = doc.createElement('script');
+    s.id = 'assist-notif-controller';
+    s.textContent = data.source;
+    (doc.head || doc.documentElement).appendChild(s);
   }}
-
-  // Monter sur <html> : évite les containing blocks (transform/filter) sur body/app
-  function assurerHost() {{
-    let host = doc.getElementById('assist-notif-host');
-    if (!host) {{
-      host = doc.createElement('div');
-      host.id = 'assist-notif-host';
-      host.setAttribute('aria-live', 'polite');
-    }}
-    const ancre = doc.documentElement || doc.body;
-    if (host.parentNode !== ancre) {{
-      ancre.appendChild(host);
-    }}
-    let stack = host.querySelector('.assist-notif-stack');
-    if (!stack) {{
-      stack = doc.createElement('div');
-      stack.className = 'assist-notif-stack';
-      host.appendChild(stack);
-    }}
-    return {{ host: host, stack: stack }};
+  if (win.AssistNotif && typeof win.AssistNotif.pousser === 'function') {{
+    win.AssistNotif.pousser(data.lot, data.items);
   }}
-
-  const ctx = assurerHost();
-  const stack = ctx.stack;
-
-  function fermerImmediat(el) {{
-    if (!el || el._assistClosed) return;
-    el._assistClosed = true;
-    if (el._assistTimer) {{
-      try {{ clearTimeout(el._assistTimer); }} catch (e) {{}}
-      el._assistTimer = null;
-    }}
-    // Masquage immédiat puis retrait DOM (transition 60 ms max, non bloquante)
-    try {{ el.classList.add('assist-notif-out'); }} catch (e) {{}}
-    try {{
-      if (el.parentNode) el.parentNode.removeChild(el);
-    }} catch (e) {{
-      try {{ el.style.display = 'none'; }} catch (e2) {{}}
-    }}
-  }}
-
-  function echapper(s) {{
-    return String(s)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }}
-
-  items.forEach(function (it) {{
-    const fingerprint = (it.glyphe || '') + '|' + (it.message || '');
-    // Anti-doublon DOM : même message déjà visible → ne pas empiler
-    const deja = Array.prototype.slice.call(stack.children).some(function (n) {{
-      return n._assistFp === fingerprint && !n._assistClosed;
-    }});
-    if (deja) return;
-
-    const el = doc.createElement('div');
-    el.className = 'assist-notif';
-    el.setAttribute('role', 'status');
-    el._assistFp = fingerprint;
-    el.style.setProperty('--assist-notif-accent', it.accent || '#5b9fd4');
-    el.innerHTML =
-      '<div class="assist-notif-icon" aria-hidden="true">' + echapper(it.glyphe || 'ℹ') + '</div>' +
-      '<div class="assist-notif-body">' + echapper(it.message || '') + '</div>' +
-      '<button type="button" class="assist-notif-close" aria-label="Fermer" title="Fermer">×</button>';
-    const btn = el.querySelector('.assist-notif-close');
-    function onClose(ev) {{
-      if (ev) {{
-        try {{ ev.preventDefault(); }} catch (e) {{}}
-        try {{ ev.stopPropagation(); }} catch (e) {{}}
-        try {{ ev.stopImmediatePropagation(); }} catch (e) {{}}
-      }}
-      fermerImmediat(el);
-    }}
-    // pointerdown capture + once : fermeture au premier contact, sans attendre click/rerun
-    btn.addEventListener('pointerdown', onClose, {{ capture: true, once: true, passive: false }});
-    btn.addEventListener('click', onClose, {{ capture: true, once: true }});
-    stack.appendChild(el);
-    el._assistTimer = setTimeout(function () {{ fermerImmediat(el); }}, it.duree || 3200);
-  }});
 }})();
 </script>
-        """,
-        height=0,
-        width=0,
-    )
+"""
+
+
+def _injecter_notifications_viewport(file: List[Tuple[str, str]]) -> None:
+    """Cartes centrées dans le viewport du document parent."""
+    import streamlit.components.v1 as components
+
+    components.html(script_notifications(file, uuid.uuid4().hex), height=0, width=0)
 
 
 def afficher_notifications(

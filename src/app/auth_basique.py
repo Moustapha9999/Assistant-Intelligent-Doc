@@ -10,15 +10,19 @@ from __future__ import annotations
 
 import html
 import os
+import sys
 import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 import streamlit as st
-from dotenv import load_dotenv
 
-# Charge .env à la racine du projet (OAuth Google / GitHub)
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
+_SRC = Path(__file__).resolve().parents[1]
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+import config
+
+config.charger_environnement()
 
 from app.auth_apple import (
     apple_oauth_configure,

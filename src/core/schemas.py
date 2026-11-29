@@ -22,6 +22,10 @@ class AnalyseQuestion:
     besoin_maths: bool = False
     besoin_abstention: bool = False
     strategie_sources: str = "aucune"  # rag | web | hybride | aucune
+    # indisponible | aucun_passage | passages_utilises | non_consulte
+    etat_corpus: str = "non_consulte"
+    # Jeton de diagnostic (noms de classes seulement), vide si aucune panne
+    incident_corpus: str = ""
     notes: List[str] = field(default_factory=list)
 
 

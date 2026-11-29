@@ -72,41 +72,23 @@ def recherche_dense(
 ) -> List[Dict]:
     vecteur = encodeur.encode(requete).tolist()
     qfilter = construire_filtre_qdrant(filtres)
-    kwargs = {
-        "collection_name": collection_name,
-        "query_vector": vecteur,
-        "limit": top_k,
-        "score_threshold": score_threshold,
-    }
-    if qfilter is not None:
-        kwargs["query_filter"] = qfilter
-    try:
-        resultats = qdrant.search(**kwargs)
-    except AttributeError:
-        response = qdrant.query_points(
+
+    def interroger(filtre):
+        return qdrant.query_points(
             collection_name=collection_name,
             query=vecteur,
             limit=top_k,
             score_threshold=score_threshold,
-            query_filter=qfilter,
-        )
-        resultats = response.points
-    except Exception as e:
-        if qfilter is not None:
-            print(f"   ⚠️  Filtre Qdrant ignoré ({e})")
-            kwargs.pop("query_filter", None)
-            try:
-                resultats = qdrant.search(**kwargs)
-            except AttributeError:
-                response = qdrant.query_points(
-                    collection_name=collection_name,
-                    query=vecteur,
-                    limit=top_k,
-                    score_threshold=score_threshold,
-                )
-                resultats = response.points
-        else:
+            query_filter=filtre,
+        ).points
+
+    try:
+        resultats = interroger(qfilter)
+    except Exception as exc:
+        if qfilter is None:
             raise
+        print(f"   ⚠️  Filtre Qdrant ignoré ({type(exc).__name__})")
+        resultats = interroger(None)
 
     return [
         doc_from_payload(getattr(hit, "payload", {}) or {}, float(getattr(hit, "score", 0)))

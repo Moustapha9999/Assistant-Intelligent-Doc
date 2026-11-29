@@ -19,7 +19,7 @@ from core.schemas import AnalyseQuestion, ResultatOrchestration
 from core.planificateur import PlanificateurAssistant
 from generation.llm_client import LLMClient
 from retrieval.citations import construire_bloc_citations, enrichir_document
-from retrieval.retrieval_hybride import RetrievalHybride
+from retrieval.retrieval_hybride import RetrievalHybride, decrire_incident
 
 # Signaux qui poussent vers le web même si le RAG est correct
 _SIGNES_WEB_PRIORITAIRE = (
@@ -154,6 +154,7 @@ class OrchestrateurAssistant:
 
         documents: List[Dict] = []
         ressources_web: List[Dict] = []
+        panne_totale = False
 
         if faire_rag:
             try:
@@ -163,9 +164,12 @@ class OrchestrateurAssistant:
                     top_k_final=top_k,
                     filtres=filtres,
                 )
+                analyse.incident_corpus = str(getattr(self.retrieval, "dernier_incident", "") or "")
             except Exception as exc:
-                # Base vectorielle injoignable : les pièces jointes restent exploitables
-                print(f"   ⚠️  Recherche corpus indisponible : {type(exc).__name__}")
+                # Base vectorielle et repli lexical injoignables : les pièces jointes restent exploitables
+                panne_totale = True
+                analyse.incident_corpus = decrire_incident(exc)
+                print(f"   ⚠️  Recherche corpus indisponible : {analyse.incident_corpus}")
                 analyse.notes = list(analyse.notes) + ["rag_indisponible"]
                 documents = []
             documents = [enrichir_document(d) for d in documents]
@@ -175,6 +179,19 @@ class OrchestrateurAssistant:
             if avant and not documents:
                 analyse.notes = list(analyse.notes) + ["rag_faible_ignore"]
                 faire_rag = False
+            if analyse.incident_corpus and not panne_totale:
+                analyse.notes = list(analyse.notes) + ["dense_indisponible"]
+            if panne_totale or (analyse.incident_corpus and avant == 0):
+                analyse.etat_corpus = "indisponible"
+                analyse.besoin_rag = False
+                if "rag_indisponible" not in analyse.notes:
+                    analyse.notes = list(analyse.notes) + ["rag_indisponible"]
+            elif not documents:
+                analyse.etat_corpus = "aucun_passage"
+            else:
+                analyse.etat_corpus = "passages_utilises"
+        else:
+            analyse.etat_corpus = "non_consulte"
 
         # Vérification RAG → web si insuffisant
         faire_web = self._ajuster_web_apres_rag(analyse, question, documents, faire_web)
@@ -523,6 +540,8 @@ class OrchestrateurAssistant:
                 "question": (question or "")[:300],
                 "mode": resultat.mode,
                 "strategie_sources": resultat.analyse.strategie_sources,
+                "etat_corpus": resultat.analyse.etat_corpus,
+                "incident_corpus": resultat.analyse.incident_corpus,
                 "score_rag": resultat.score_rag,
                 "tokens": resultat.tokens_utilises,
                 "latence": latence,

@@ -21,7 +21,6 @@ from typing import Any, Dict, List, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from dotenv import load_dotenv
 from qdrant_client import QdrantClient
 from sentence_transformers import CrossEncoder, SentenceTransformer
 from retrieval.bm25 import construire_index_bm25, recherche_bm25
@@ -40,7 +39,7 @@ from retrieval.query_rewriter import EXPANSIONS_REQUETE, fusionner_requetes, ree
 
 import config
 
-load_dotenv()
+config.charger_environnement()
 
 BOOST_TERMES = {
     "flask": ["flask", "@app.route", "jsonify"],
@@ -62,6 +61,15 @@ REPO_PREFERENCE = {
 }
 
 BRUIT_REPOS = ("the-art-of-command-line", "nodebestpractices", "awesome-", "how-to-write")
+
+
+def decrire_incident(exc: BaseException) -> str:
+    """Nom de classe exploitable dans les journaux, sans message ni URL."""
+    source = getattr(exc, "source", None)
+    nom = type(exc).__name__
+    if isinstance(source, BaseException):
+        return f"{nom}/{type(source).__name__}"
+    return nom
 
 TERMES_FORCES = {
     "flask": ["@app.route", "jsonify", "Flask("],
@@ -237,6 +245,7 @@ class RetrievalHybride:
         mode: str = "hybride",  # dense | bm25 | hybride
     ) -> List[Dict]:
         print(f"\n[*] Recherche ({mode}) : « {requete} »")
+        self.dernier_incident = ""
         info_requete = self._reecrire_requete(requete)
         requete_recherche = fusionner_requetes(info_requete.reecrite, info_requete.variantes)
         if info_requete.reecrite != requete:
@@ -249,8 +258,15 @@ class RetrievalHybride:
         docs_dense, docs_bm25 = [], []
         if mode in ("dense", "hybride"):
             print("   → Dense (Qdrant)...")
-            docs_dense = self._recherche_dense(requete_dense, top_k=top_k_retrieval, filtres=filtres)
-            print(f"      {len(docs_dense)} résultats")
+            try:
+                docs_dense = self._recherche_dense(requete_dense, top_k=top_k_retrieval, filtres=filtres)
+                print(f"      {len(docs_dense)} résultats")
+            except Exception as exc:
+                self.dernier_incident = decrire_incident(exc)
+                print(f"   ⚠️  Recherche dense indisponible : {self.dernier_incident}")
+                if mode == "dense":
+                    raise
+                docs_dense = []
         if mode in ("bm25", "hybride"):
             print("   → BM25...")
             docs_bm25 = self._recherche_bm25(requete_recherche, top_k=top_k_retrieval, filtres=filtres)
