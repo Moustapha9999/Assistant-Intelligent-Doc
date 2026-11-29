@@ -43,10 +43,11 @@ from app.auth_google import (
     url_autorisation as url_autorisation_google,
 )
 from app.auth_oauth import (
+    conseil_erreur_oauth,
     fournisseur_depuis_etat,
     message_annulation,
-    normaliser_redirect_uri,
     pkce_paire,
+    resoudre_redirect_uri,
 )
 from app import identite as _identite
 from app.quotas import quota_pour
@@ -248,19 +249,16 @@ def _etat_oauth_valide(state: str, fournisseur: str, pkce_out: Optional[list] = 
 
 
 def _redirect_oauth(fournisseur: str = "") -> str:
-    propre = os.getenv(f"{fournisseur.upper()}_OAUTH_REDIRECT_URI", "").strip() if fournisseur else ""
-    return normaliser_redirect_uri(
-        propre
-        or os.getenv("GOOGLE_OAUTH_REDIRECT_URI", "").strip()
-        or os.getenv("GITHUB_OAUTH_REDIRECT_URI", "").strip()
-        or "http://localhost:8501/"
-    )
+    return resoudre_redirect_uri(fournisseur)
 
 
 def _echec_oauth(fournisseur: str, detail: str, *, signal: str = "erreur") -> None:
     journal.warning("Échec OAuth %s : %s", fournisseur, detail)
     _users_db().evenement_securite("oauth_echec", "faible", f"{fournisseur} : {detail}"[:300])
-    afficher_erreur(f"La connexion avec {fournisseur} a échoué.", conseil="Recommencez la connexion.")
+    afficher_erreur(
+        f"La connexion avec {fournisseur} a échoué.",
+        conseil=conseil_erreur_oauth(fournisseur, detail),
+    )
     _identite.signaler_oauth(signal)
 
 
@@ -407,8 +405,12 @@ def _traiter_callback_oauth() -> None:
         if not _etat_oauth_valide(state_s, "google", pkce):
             _echec_oauth("Google", "état invalide ou expiré")
             return
+        redirect_google = _redirect_oauth("google")
+        if not redirect_google:
+            _echec_oauth("Google", "URI de redirection manquante")
+            return
         profile, err = echanger_code_google(
-            str(code), _redirect_oauth("google"), pkce[0] if pkce else ""
+            str(code), redirect_google, pkce[0] if pkce else ""
         )
         st.session_state.pop("google_auth_url", None)
         st.session_state.pop("oauth_provider", None)
@@ -483,13 +485,16 @@ def _url_oauth(fournisseur: str) -> str:
         and time.time() - float(cache.get("t", 0)) < DUREE_URL_OAUTH_S
     ):
         return cache["url"]
+    redirect = _redirect_oauth(fournisseur)
+    if not redirect:
+        raise ValueError(f"URI de redirection {fournisseur} manquante")
     if fournisseur == "google":
         state, challenge = _nouvel_etat("google", nouveau_state_google)
-        url = url_autorisation_google(_redirect_oauth("google"), state, challenge)
+        url = url_autorisation_google(redirect, state, challenge)
     else:
         state, challenge = _nouvel_etat("github", nouveau_state_github)
-        url = url_autorisation_github(_redirect_oauth("github"), state, challenge)
-    st.session_state[cle] = {"url": url, "jeton": jeton, "t": time.time()}
+        url = url_autorisation_github(redirect, state, challenge)
+    st.session_state[cle] = {"url": url, "jeton": jeton, "t": time.time(), "redirect": redirect}
     return url
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import date
 from typing import Optional
 
 from core.schemas import AnalyseQuestion
@@ -88,7 +89,8 @@ class ClassificateurAssistant:
         elif necessite_recherche_web(q) and any(
             x in q_low
             for x in (
-                "actualité", "actualite", "aujourd'hui", "2024", "2025", "2026",
+                "actualité", "actualite", "aujourd'hui",
+                str(date.today().year - 1), str(date.today().year),
                 "dernière version", "derniere version", "latest", "prix", "news",
                 "cherche sur", "selon internet", "sources web",
             )

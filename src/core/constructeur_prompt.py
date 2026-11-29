@@ -10,6 +10,7 @@ from core.schemas import AnalyseQuestion, PlanReponse
 from retrieval.contexte import resume_contexte_global
 from core.nettoyage_reponse import REGLE_FORMAT
 from securite.injection import REGLE_SYSTEME, encadrer
+from web.fraicheur import date_courante_iso
 from web.ressources import sources_web_reelles
 
 
@@ -31,6 +32,7 @@ class ConstructeurPrompt:
         contexte_projet: str = "",
         insights: str = "",
         comprehension: str = "",
+        intention_web: Dict | None = None,
     ) -> tuple[str, str]:
         mode_def = obtenir_mode(analyse.mode)
         system_core = self._charger("system_core.txt")
@@ -38,6 +40,8 @@ class ConstructeurPrompt:
         mode_prompt = self._charger(mode_def.prompt_mode)
         domain_prompt = self._charger(f"domain_{analyse.domaine}.txt", obligatoire=False)
         qualite_prompt = self._charger("qualite_reponse.txt", obligatoire=False)
+        intention_web = intention_web or {}
+        date_jour = intention_web.get("date_courante") or date_courante_iso()
 
         historique_txt = self._formater_historique(historique or [])
         docs_txt = self._formater_docs(documents, question=question)
@@ -45,6 +49,7 @@ class ConstructeurPrompt:
         plan_txt = self._formater_plan(plan)
         prefs_txt = self._formater_preferences(preferences or {})
         prefs_lt = self._formater_preferences_longues(preferences_longues or {})
+        consignes_fraicheur = self._consignes_fraicheur(intention_web, ressources_web)
 
         system_prompt = "\n\n".join(
             bloc
@@ -68,6 +73,8 @@ class ConstructeurPrompt:
         user_prompt = f"""Question utilisateur :
 {question}
 
+Date actuelle (exécution) : {date_jour}
+
 Compréhension :
 {comprehension or "Analyser l'intention et répondre de façon ciblée."}
 
@@ -79,6 +86,7 @@ Analyse décidée :
 - besoin_rag: {analyse.besoin_rag}
 - besoin_web: {analyse.besoin_web}
 - strategie_sources: {getattr(analyse, "strategie_sources", "n/a")}
+- intention_web: {intention_web.get("intention", "generale")}
 
 Plan attendu (passe planification) :
 {plan_txt}
@@ -105,6 +113,9 @@ Instructions finales (passes réponse → critique → amélioration) :
 - Les éléments du plan ci-dessus sont des consignes d'organisation, pas des titres obligatoires à recopier.
 - Privilégie les chunks dont le thème correspond à la question.
 - Si des ressources web sont fournies, cite-les seulement quand elles apportent une info utile.
+- Distingue clairement date de publication, date de mise à jour et date de l'événement décrit.
+- Ne présente jamais une information ancienne comme une information actuelle.
+{consignes_fraicheur}
 - Relis mentalement ta réponse : complète, exacte, exemples/code si nécessaires.
 """
         return system_prompt.strip(), user_prompt.strip()
@@ -160,11 +171,47 @@ Instructions finales (passes réponse → critique → amélioration) :
         for r in ressources[:6]:
             if r.get("url") and r.get("titre"):
                 extrait = (r.get("extrait") or "").strip()
+                published = (r.get("published_date") or r.get("date_publication") or "").strip()
+                updated = (r.get("updated_date") or r.get("date_mise_a_jour") or "").strip()
+                event = (r.get("event_date") or r.get("date_evenement") or "").strip()
                 ligne = f"- {r['titre'][:100]} | {r['url']}"
+                meta = []
+                if published:
+                    meta.append(f"publication={published}")
+                if updated:
+                    meta.append(f"mise_a_jour={updated}")
+                if event:
+                    meta.append(f"evenement={event}")
+                if meta:
+                    ligne += " | " + ", ".join(meta)
                 if extrait:
                     ligne += f"\n  {extrait[:180]}"
                 lignes.append(ligne)
         return "\n".join(lignes) if lignes else "Aucune ressource web."
+
+    def _consignes_fraicheur(self, intention_web: Dict, ressources: List[Dict]) -> str:
+        if not intention_web.get("besoin_fraicheur"):
+            return (
+                "- Pour une question historique ou générale, ne force pas une actualité récente."
+            )
+        reelles = sources_web_reelles(ressources)
+        avec_date = [
+            r for r in reelles
+            if (r.get("published_date") or r.get("date_publication") or "").strip()
+        ]
+        lignes = [
+            "- La question demande des informations récentes : privilégie les sources datées et pertinentes.",
+            "- Si une source est ancienne, signale sa date et ne la présente pas comme actuelle.",
+        ]
+        if reelles and not avec_date:
+            lignes.append(
+                "- Aucune date de publication fiable n'est fournie : reste prudent et ne invente pas d'actualité."
+            )
+        if not reelles:
+            lignes.append(
+                "- Aucune source web récente fiable n'est disponible : dis-le explicitement au lieu d'inventer."
+            )
+        return "\n".join(lignes)
 
     def _formater_plan(self, plan: PlanReponse) -> str:
         lignes = [

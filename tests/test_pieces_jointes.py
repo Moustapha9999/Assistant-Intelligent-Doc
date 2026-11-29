@@ -376,7 +376,7 @@ def test_orchestrateur_transmet_le_contenu_au_llm(tmp_path, monkeypatch):
         def __init__(self):
             self.requetes = []
 
-        def rechercher_multi(self, question):
+        def rechercher_multi(self, question, intention=None):
             self.requetes.append(question)
             return []
 

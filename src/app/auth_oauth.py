@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import os
 import secrets
 from typing import Any, Tuple
 from urllib.parse import urlparse, urlunparse
@@ -52,6 +53,29 @@ def normaliser_redirect_uri(uri: str) -> str:
     if chemin == "":
         chemin = "/"
     return urlunparse((analyse.scheme, analyse.netloc, chemin, "", "", ""))
+
+
+def resoudre_redirect_uri(fournisseur: str = "") -> str:
+    """URI de callback du fournisseur.
+
+    Google n'hérite jamais silencieusement de l'URI GitHub ni de localhost.
+    GitHub garde un repli local pour le développement.
+    """
+    nom = (fournisseur or "").strip().lower()
+    if nom:
+        propre = os.getenv(f"{nom.upper()}_OAUTH_REDIRECT_URI", "").strip()
+        if propre:
+            return normaliser_redirect_uri(propre)
+        if nom == "google":
+            return ""
+        if nom == "github":
+            return normaliser_redirect_uri("http://localhost:8501/")
+        return ""
+    return normaliser_redirect_uri(
+        os.getenv("GOOGLE_OAUTH_REDIRECT_URI", "").strip()
+        or os.getenv("GITHUB_OAUTH_REDIRECT_URI", "").strip()
+        or "http://localhost:8501/"
+    )
 
 
 def email_verifie(valeur: Any) -> bool:
@@ -129,3 +153,33 @@ def detail_erreur_jeton(reponse: Any) -> str:
     if motif:
         return motif[:300]
     return f"HTTP {statut}" if statut else "réponse invalide"
+
+
+def conseil_erreur_oauth(fournisseur: str, detail: str) -> str:
+    """Conseil utilisateur selon le motif d'échec, sans secret ni URI inventée."""
+    texte = (detail or "").strip().lower()
+    nom = (fournisseur or "OAuth").strip() or "OAuth"
+    if "redirect_uri" in texte or "redirect uri" in texte:
+        return (
+            f"L'URI de redirection {nom} ne correspond pas à celle enregistrée "
+            f"chez le fournisseur. Vérifiez {nom.upper()}_OAUTH_REDIRECT_URI "
+            "(schéma, hôte, port et slash final identiques)."
+        )
+    if "invalid_client" in texte or "unauthorized_client" in texte:
+        return (
+            f"Identifiants {nom} invalides ou incomplets. Vérifiez "
+            f"{nom.upper()}_OAUTH_CLIENT_ID et {nom.upper()}_OAUTH_CLIENT_SECRET "
+            "dans les secrets de l'application."
+        )
+    if message_annulation(detail):
+        return "Connexion annulée. Vous pouvez réessayer quand vous voulez."
+    if "état invalide" in texte or "state" in texte and "expir" in texte:
+        return "La session de connexion a expiré. Rouvrez la fenêtre et recommencez."
+    if "non configur" in texte or "redirect" in texte and "manquante" in texte:
+        return (
+            f"Configurez {nom.upper()}_OAUTH_REDIRECT_URI avec l'URL publique exacte "
+            "de l'application (slash final inclus)."
+        )
+    if any(m in texte for m in ("timeout", "connect", "network", "http ", "ssl", "temporaire")):
+        return "Le fournisseur est temporairement injoignable. Réessayez dans un instant."
+    return "Recommencez la connexion. Si le problème continue, contactez l'administrateur."

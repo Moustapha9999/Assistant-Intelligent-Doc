@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from web import WebSearcher
+from web.fraicheur import classifier_intention_web
 from web.ressources import sources_web_reelles
 
 from core.classificateur import ClassificateurAssistant
@@ -21,13 +23,17 @@ from generation.llm_client import LLMClient
 from retrieval.citations import construire_bloc_citations, enrichir_document
 from retrieval.retrieval_hybride import RetrievalHybride, decrire_incident
 
-# Signaux qui poussent vers le web même si le RAG est correct
-_SIGNES_WEB_PRIORITAIRE = (
-    "actualité", "actualite", "news", "2024", "2025", "2026",
-    "dernière version", "derniere version", "latest", "changelog",
-    "prix", "tarif", "official docs", "documentation officielle",
-    "site officiel", "télécharger", "telecharger", "release",
-)
+
+def _signes_web_prioritaire() -> Tuple[str, ...]:
+    """Signaux web ; les années sont calculées à l'exécution."""
+    annee = date.today().year
+    return (
+        "actualité", "actualite", "news",
+        str(annee - 1), str(annee),
+        "dernière version", "derniere version", "latest", "changelog",
+        "prix", "tarif", "official docs", "documentation officielle",
+        "site officiel", "télécharger", "telecharger", "release",
+    )
 
 # Modes où le corpus GitHub est en général suffisant
 _MODES_RAG_FORT = {"technique", "debug", "documentation", "code"}
@@ -200,7 +206,7 @@ class OrchestrateurAssistant:
             fichiers_contexte
             and not documents
             and analyse.mode != "perplexity"
-            and not any(s in (question or "").lower() for s in _SIGNES_WEB_PRIORITAIRE)
+            and not any(s in (question or "").lower() for s in _signes_web_prioritaire())
         ):
             faire_web = False
         # Mode Perplexity : forcer web
@@ -246,9 +252,18 @@ class OrchestrateurAssistant:
             self._journaliser(question, resultat, latence=0.0, regen=0)
             return resultat
 
+        intention_web = classifier_intention_web(question) if faire_web else {
+            "besoin_fraicheur": False,
+            "intention": "generale",
+            "topic": "",
+            "time_range": "",
+            "search_depth": "basic",
+        }
         if faire_web:
             try:
-                ressources_web = self.searcher.rechercher_multi(question)
+                ressources_web = self.searcher.rechercher_multi(
+                    question, intention=intention_web
+                )
             except Exception:
                 ressources_web = []
 
@@ -277,6 +292,7 @@ class OrchestrateurAssistant:
             contexte_projet=contexte_projet_txt,
             insights=insights_txt,
             comprehension=comprehension,
+            intention_web=intention_web,
         )
 
         messages = [{"role": "system", "content": prompt_systeme}]
@@ -622,7 +638,7 @@ class OrchestrateurAssistant:
                     "postgres", "postgresql", "sqlite", "sqlalchemy",
                 )
             )
-            web = any(s in q_low for s in _SIGNES_WEB_PRIORITAIRE)
+            web = any(s in q_low for s in _signes_web_prioritaire())
             return stack, web
 
         faire_rag = analyse.besoin_rag
@@ -633,7 +649,7 @@ class OrchestrateurAssistant:
             if mode in _MODES_RAG_FORT and analyse.complexite == "simple":
                 faire_web = False
 
-        if any(s in q_low for s in _SIGNES_WEB_PRIORITAIRE):
+        if any(s in q_low for s in _signes_web_prioritaire()):
             faire_web = True
 
         if mode in _MODES_WEB_UTILE:
@@ -669,7 +685,7 @@ class OrchestrateurAssistant:
         """Affine le besoin web selon la confiance réelle du retrieval."""
         q_low = (question or "").lower()
 
-        if any(s in q_low for s in _SIGNES_WEB_PRIORITAIRE):
+        if any(s in q_low for s in _signes_web_prioritaire()):
             return True
         if analyse.mode == "perplexity":
             return True

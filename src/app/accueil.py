@@ -927,7 +927,7 @@ components.html(
     (function () {
       const doc = window.parent.document;
       const win = window.parent;
-      const SCROLL_VERSION = 10;
+      const SCROLL_VERSION = 11;
       const NEAR_BOTTOM_PX = 96;
 
       // ── Smart scroll (singleton versionné : survit aux reruns sans fuite) ──
@@ -1043,20 +1043,48 @@ components.html(
         btn.setAttribute('aria-label', 'Revenir en bas de la conversation');
         btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
 
+        function isScrollable(el) {
+          if (!el || !el.isConnected) return false;
+          const delta = (el.scrollHeight || 0) - (el.clientHeight || 0);
+          if (delta <= 40) return false;
+          try {
+            const style = win.getComputedStyle(el);
+            const oy = (style && (style.overflowY || style.overflow)) || '';
+            if (/auto|scroll|overlay/i.test(oy)) return true;
+          } catch (err) {}
+          // documentElement / scrollingElement scrolle même sans overflow CSS explicite
+          return el === doc.scrollingElement
+            || el === doc.documentElement
+            || el === doc.body;
+        }
+
         function getScrollEl() {
-          // Conteneur réel Streamlit (overflow:auto) — pas stAppViewContainer (overflow:hidden)
-          const preferred = doc.querySelector('[data-testid="stMain"]');
-          if (preferred) return preferred;
+          // Garder le conteneur courant pendant le streaming pour éviter les sauts
+          if (scrollEl && isScrollable(scrollEl)) return scrollEl;
+
           const candidates = [
+            doc.querySelector('[data-testid="stMain"]'),
             doc.querySelector('section.main'),
             doc.querySelector('.main'),
             doc.scrollingElement,
             doc.documentElement,
+            doc.body,
           ];
           for (const el of candidates) {
-            if (el && el.scrollHeight > el.clientHeight + 40) return el;
+            if (isScrollable(el)) return el;
           }
-          return preferred || candidates[0] || doc.documentElement;
+          // Dernier recours : le plus grand écart scrollHeight/clientHeight
+          let best = null;
+          let bestDelta = 0;
+          for (const el of candidates) {
+            if (!el) continue;
+            const delta = (el.scrollHeight || 0) - (el.clientHeight || 0);
+            if (delta > bestDelta) {
+              bestDelta = delta;
+              best = el;
+            }
+          }
+          return best || doc.scrollingElement || doc.documentElement;
         }
 
         function gapFromBottom(el) {
@@ -1099,7 +1127,9 @@ components.html(
 
         function syncButton() {
           positionButton();
-          setButtonVisible(mode !== 'FOLLOWING_BOTTOM' && !nearBottom());
+          const el = getScrollEl();
+          // Masquée en suivi bas ; visible en lecture historique / retour si éloigné du bas
+          setButtonVisible(mode !== 'FOLLOWING_BOTTOM' && !nearBottom(el));
         }
 
         function setMode(next) {

@@ -16,9 +16,11 @@ from app.auth_github import echanger_code as echanger_github, url_autorisation a
 from app.auth_google import echanger_code as echanger_google, url_autorisation as url_google
 from app.auth_oauth import (
     SOURCE_MESSAGE,
+    conseil_erreur_oauth,
     message_oauth_valide,
     normaliser_redirect_uri,
     pkce_paire,
+    resoudre_redirect_uri,
     url_autorisation_autorisee,
 )
 from app.identite import _JS_COOKIE
@@ -51,6 +53,35 @@ def test_normaliser_redirect_uri_slash_final():
     assert normaliser_redirect_uri("http://localhost:8501") == "http://localhost:8501/"
     assert normaliser_redirect_uri("http://localhost:8501/") == "http://localhost:8501/"
     assert normaliser_redirect_uri("https://app.exemple/google") == "https://app.exemple/google"
+
+
+def test_redirect_google_sans_fallback_silencieux(monkeypatch):
+    monkeypatch.delenv("GOOGLE_OAUTH_REDIRECT_URI", raising=False)
+    monkeypatch.setenv("GITHUB_OAUTH_REDIRECT_URI", "https://app.exemple/")
+    assert resoudre_redirect_uri("google") == ""
+    monkeypatch.setenv(
+        "GOOGLE_OAUTH_REDIRECT_URI",
+        "https://assistant-intelligent-doc.streamlit.app",
+    )
+    assert resoudre_redirect_uri("google") == "https://assistant-intelligent-doc.streamlit.app/"
+    # Même URI pour autorisation et échange (normalisation unique)
+    assert resoudre_redirect_uri("google") == normaliser_redirect_uri(
+        "https://assistant-intelligent-doc.streamlit.app/"
+    )
+
+
+def test_redirect_github_conserve_repli_local(monkeypatch):
+    monkeypatch.delenv("GITHUB_OAUTH_REDIRECT_URI", raising=False)
+    assert resoudre_redirect_uri("github") == "http://localhost:8501/"
+
+
+def test_conseil_erreur_oauth_motifs():
+    assert "REDIRECT_URI" in conseil_erreur_oauth("Google", "redirect_uri_mismatch")
+    assert "CLIENT_ID" in conseil_erreur_oauth("Google", "invalid_client")
+    assert "annulée" in conseil_erreur_oauth("Google", "access_denied").lower()
+    assert "GOOGLE_OAUTH_REDIRECT_URI" in conseil_erreur_oauth(
+        "Google", "URI de redirection manquante"
+    )
 
 
 def test_urls_autorisation_contiennent_pkce_et_pas_de_secret(oauth_env):

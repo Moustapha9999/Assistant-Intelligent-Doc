@@ -105,6 +105,7 @@ def test_tavily_prioritaire_quand_cle_definie(monkeypatch):
     res = WebSearcher().rechercher_multi("Dockerfile multi-stage")
     assert appels["headers"]["Authorization"] == "Bearer tvly-test"
     assert appels["json"]["query"] == "Dockerfile multi-stage"
+    assert appels["json"]["include_published_date"] is True
     assert res[0]["url"] == "https://docs.docker.com/build/building/multi-stage/"
     assert res[0]["source"] == "docs.docker.com"
     assert "multi-stage" in res[0]["extrait"]
