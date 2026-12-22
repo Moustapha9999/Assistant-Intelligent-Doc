@@ -257,11 +257,23 @@ section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {
     font-size: 12px; margin-bottom: 2px;
 }
 
+/* Injections (cookie, CSS, scripts) : pas d'espace au-dessus de la topbar */
+[data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] {
+    gap: 0 !important;
+}
+
 /* ── Topbar ── */
+[data-testid="stElementContainer"]:has(.topbar) {
+    position: sticky !important;
+    top: 0 !important;
+    z-index: 120 !important;
+    background: var(--bg) !important;
+}
 .topbar {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 14px 28px 10px; background: var(--bg);
-    position: sticky; top: 0; z-index: 100;
+    min-height: 60px; padding: 10px 28px 6px; background: var(--bg);
+    position: relative; top: 0; z-index: 100;
+    box-sizing: border-box;
 }
 .topbar-l {
     font-size: 14px; font-weight: 500; color: var(--text);
@@ -271,21 +283,27 @@ section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {
 .topbar-r { font-size: 13px; color: var(--text-dim); font-weight: 500; }
 
 /* ── Chat ── */
-.chat-wrap { max-width: 720px; margin: 0 auto; padding: 4px 24px 200px; }
+.chat-wrap { max-width: 720px; margin: 0 auto; padding: 0 24px; }
+[data-testid="stMainBlockContainer"] { padding-bottom: 188px !important; }
 @media (max-width: 768px) {
-    .chat-wrap { padding: 4px 12px 180px; }
-    .topbar { padding: 12px 14px 8px; }
+    .chat-wrap { padding: 0 12px; }
+    [data-testid="stMainBlockContainer"] { padding-bottom: 176px !important; }
+    .topbar { min-height: 52px; padding: 8px 14px 6px; }
     .wtitle { font-size: 26px; }
 }
 @media (max-width: 420px) {
-    .chat-wrap { padding: 4px 8px 170px; }
+    .chat-wrap { padding: 0 8px; }
+    [data-testid="stMainBlockContainer"] { padding-bottom: 168px !important; }
     div[class*="st-key-msg_user_"] [data-testid="stChatMessageContent"] {
         max-width: min(520px, calc(100vw - 48px)) !important;
     }
 }
 .welcome {
-    text-align: center; padding: 28px 20px 20px;
-    max-width: 520px; margin: 0 auto;
+    text-align: center; padding: 8px 20px 12px;
+    max-width: 520px; margin: 48px auto 0;
+}
+@media (max-width: 768px) {
+    .welcome { margin-top: 28px; }
 }
 .wicon {
     width: 52px; height: 52px; margin: 0 auto 20px; border-radius: 14px;
@@ -674,6 +692,25 @@ div[class*="st-key-edit_box_"] .stButton button {
 [data-testid="stChatInputTextArea"]::placeholder { color: var(--text-dim) !important; }
 /* Le micro reste fonctionnel mais se déclenche depuis le menu « + » */
 [data-testid="stChatInputMicButton"] { display: none !important; }
+
+/* Composer collé en bas de la zone principale */
+.st-key-composer_dock {
+    position: fixed !important;
+    bottom: 0 !important;
+    z-index: 250 !important;
+    background: linear-gradient(to bottom, rgba(0,0,0,0) 0%, var(--bg) 28%) !important;
+    padding: 22px 24px 18px !important;
+    box-sizing: border-box !important;
+}
+.st-key-composer_dock [data-testid="stVerticalBlock"] {
+    gap: 6px !important;
+}
+@media (max-width: 768px) {
+    .st-key-composer_dock { padding: 18px 12px 10px !important; }
+}
+@media (max-width: 420px) {
+    .st-key-composer_dock { padding: 16px 8px 8px !important; }
+}
 
 /* Outils au-dessus du composer (recherche web, connexion pour joindre) */
 .st-key-composer_outils {
@@ -3414,7 +3451,7 @@ if _pending_sug and not st.session_state.en_cours:
 st.markdown("""
 <div class="topbar">
     <span class="topbar-l">AssistDoc <span class="chev">▾</span></span>
-    <span class="topbar-r">Documentation GitHub</span>
+    <span class="topbar-r">Documentation Technique</span>
 </div>
 """, unsafe_allow_html=True)
 afficher_dialog_auth_si_besoin()
@@ -3665,45 +3702,83 @@ composer_occupe = st.session_state.en_cours
 
 with col:
     web_actif = bool(st.session_state.web_search_actif)
-    with st.container(horizontal=True, gap="small", vertical_alignment="center", key="composer_outils"):
-        if st.button(
-            "Recherche web",
-            key="btn_web_on" if web_actif else "btn_web_off",
-            icon=":material/check_circle:" if web_actif else ":material/language:",
-            type="tertiary",
-            help="Recherche web activée — cliquer pour la désactiver"
-            if web_actif
-            else "Compléter les réponses par une recherche web",
-            disabled=st.session_state.en_cours,
-        ):
-            activer_recherche_web(not web_actif)
-            st.rerun()
-        if not connecte:
+    with st.container(key="composer_dock"):
+        with st.container(horizontal=True, gap="small", vertical_alignment="center", key="composer_outils"):
             if st.button(
-                "Joindre un fichier",
-                key="plus_need_login",
-                icon=":material/attach_file:",
+                "Recherche web",
+                key="btn_web_on" if web_actif else "btn_web_off",
+                icon=":material/check_circle:" if web_actif else ":material/language:",
                 type="tertiary",
-                help="Fichiers, images et audio réservés aux comptes connectés",
+                help="Recherche web activée — cliquer pour la désactiver"
+                if web_actif
+                else "Compléter les réponses par une recherche web",
+                disabled=st.session_state.en_cours,
             ):
-                ouvrir_connexion()
+                activer_recherche_web(not web_actif)
                 st.rerun()
+            if not connecte:
+                if st.button(
+                    "Joindre un fichier",
+                    key="plus_need_login",
+                    icon=":material/attach_file:",
+                    type="tertiary",
+                    help="Fichiers, images et audio réservés aux comptes connectés",
+                ):
+                    ouvrir_connexion()
+                    st.rerun()
 
-    saisie = st.chat_input(
-        "Génération en cours…" if st.session_state.en_cours else "Poser une question…",
-        key=f"composer_{st.session_state.input_key}",
-        accept_file="multiple" if connecte else False,
-        # Les formats refusés restent sélectionnables : traiter_fichier() explique le refus au lieu d'un rejet muet
-        file_type=sorted(e.lstrip(".") for e in UPLOAD_EXTENSIONS_OK | set(UPLOAD_FORMATS_REFUSES)) if connecte else None,
-        max_upload_size=max(1, UPLOAD_MAX_BYTES // (1024 * 1024)) if connecte else None,
-        accept_audio=connecte,
-        disabled=composer_occupe,
-    )
+        saisie = st.chat_input(
+            "Génération en cours…" if st.session_state.en_cours else "Poser une question…",
+            key=f"composer_{st.session_state.input_key}",
+            accept_file="multiple" if connecte else False,
+            # Les formats refusés restent sélectionnables : traiter_fichier() explique le refus au lieu d'un rejet muet
+            file_type=sorted(e.lstrip(".") for e in UPLOAD_EXTENSIONS_OK | set(UPLOAD_FORMATS_REFUSES)) if connecte else None,
+            max_upload_size=max(1, UPLOAD_MAX_BYTES // (1024 * 1024)) if connecte else None,
+            accept_audio=connecte,
+            disabled=composer_occupe,
+        )
 
-    st.markdown(
-        '<div class="composer-hint">AssistDoc peut se tromper. Vérifiez les informations importantes.</div>',
-        unsafe_allow_html=True,
-    )
+        st.markdown(
+            '<div class="composer-hint">AssistDoc peut se tromper. Vérifiez les informations importantes.</div>',
+            unsafe_allow_html=True,
+        )
+
+components.html(
+    """
+    <script>
+    (function () {
+      const doc = window.parent.document;
+      const win = window.parent;
+      function placeDock() {
+        const dock = doc.querySelector('.st-key-composer_dock');
+        const main = doc.querySelector('[data-testid="stMain"]');
+        if (!dock || !main) return;
+        const r = main.getBoundingClientRect();
+        dock.style.setProperty('left', Math.round(r.left) + 'px', 'important');
+        dock.style.setProperty('width', Math.round(r.width) + 'px', 'important');
+      }
+      if (!win._assistComposerDockBound) {
+        win._assistComposerDockBound = true;
+        win.addEventListener('resize', placeDock);
+        const main = doc.querySelector('[data-testid="stMain"]');
+        if (main && win.ResizeObserver) {
+          win._assistComposerDockObs = new win.ResizeObserver(placeDock);
+          win._assistComposerDockObs.observe(main);
+        }
+        const side = doc.querySelector('[data-testid="stSidebar"]');
+        if (side && win.ResizeObserver) {
+          if (!win._assistComposerDockObs) win._assistComposerDockObs = new win.ResizeObserver(placeDock);
+          win._assistComposerDockObs.observe(side);
+        }
+      }
+      placeDock();
+      win.setTimeout(placeDock, 80);
+      win.setTimeout(placeDock, 320);
+    })();
+    </script>
+    """,
+    height=0,
+)
 
 
 # ── TRAITEMENT ────────────────────────────────────────────────────

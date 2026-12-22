@@ -45,12 +45,12 @@ body {
 .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .topbar {
   display: flex; justify-content: space-between; align-items: center;
-  padding: 14px 28px 10px;
+  min-height: 60px; padding: 10px 28px 6px; box-sizing: border-box;
 }
 .topbar-l { font-size: 14px; font-weight: 500; }
 .topbar-r { font-size: 13px; color: var(--text-dim); font-weight: 500; }
-.chat { flex: 1; max-width: 720px; margin: 0 auto; width: 100%; padding: 8px 24px 120px; }
-.welcome { text-align: center; padding: 90px 20px 28px; }
+.chat { flex: 1; max-width: 720px; margin: 0 auto; width: 100%; padding: 8px 24px 160px; }
+.welcome { text-align: center; padding: 8px 20px 12px; margin-top: 48px; }
 .welcome img {
   width: 52px; height: 52px; border-radius: 14px; margin: 0 auto 20px;
   display: block; box-shadow: 0 6px 20px rgba(0,0,0,0.28);
@@ -158,7 +158,7 @@ def page_shell(body: str, title: str, sidebar_mode: str = "reponse") -> str:
 <main class="main">
   <div class="topbar">
     <span class="topbar-l">AssistDoc ▾</span>
-    <span class="topbar-r">Documentation GitHub</span>
+    <span class="topbar-r">Documentation Technique</span>
   </div>
   {body}
 </main>
@@ -185,7 +185,7 @@ def html_accueil() -> str:
   </div>
 </div>
 <div class="composer"><div class="composer-inner">
-  <span>Posez votre question…</span><span class="send">↑</span>
+  <span>Poser une question…</span><span class="send">↑</span>
 </div></div>
 """
     return page_shell(body, "AssistDoc — Accueil", sidebar_mode="accueil")
